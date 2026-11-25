@@ -132,7 +132,41 @@ Returning to Observe or Dry run stops movement but keeps an existing command lea
 - [How SCOPE works](docs/how-scope-works.html): an illustrated guide to the driving, mapping, object search, destination and GO logic, with the math behind each step. Open the file in a browser.
 - [Desktop (Qt) console](docs/qt-console.md): the original manual console, with supervised gesture mode and the front panorama.
 - [Offline mapping and perception](docs/offline-tools.md): RGB-D mapping, semantic objects, persistent memory, human pointing and text object queries, all runnable without a robot.
+- [Thermal tunnel inspection](docs/thermal-inspection-plan.md): a separate application in `thermal/` for finding steam leaks and hot spots with a thermal payload. See below.
 - [Unified console guide](docs/unified-console.md), the [M5 checklist](docs/milestone-5.md) and the [development history](docs/development-history.md).
+
+### Thermal tunnel inspection
+
+A second application, in `thermal/`, for walking a steam tunnel with a thermal payload and
+producing a list of places worth looking at. It reuses this project's projection, mapping and
+recording code as a library and does not change the console. Full description and the design
+decisions behind it are in [the plan](docs/thermal-inspection-plan.md).
+
+Try it without a robot:
+
+```sh
+.venv/bin/python -m thermal inspect --output runs/tunnel-demo
+```
+
+```sh
+.venv/bin/rerun runs/tunnel-demo/inspection.rrd
+```
+
+That walks a synthetic tunnel, finds the hot spots, places them, writes `report.md` with a crop
+of each one, and records the run for Rerun. `-m thermal evaluate-detector` scores the detector
+against injected truth, and `-m thermal compare --scenario grown` runs the same route twice and
+says what changed.
+
+Before a robot session, `.venv/bin/python -m thermal check --host 192.168.80.3` verifies the
+capture path, the temperatures the heat abort needs, and whether Spot sees any fiducials, without
+commanding anything.
+
+On a robot, run `Start Thermal Inspection.command`. It reads only: no lease, no E-stop, no
+movement commands. You drive with the tablet, which keeps the E-stop. **That window is not an
+E-stop**, unlike `Start Spot.command`, which is one because the console commands motion. The run
+stops itself if the payload or the robot gets too hot, and also if it stops being able to read
+those temperatures at all, since an unanswered reading is not a safe one. It has never been run
+on hardware.
 
 To run the tests:
 
@@ -140,7 +174,7 @@ To run the tests:
 .venv/bin/python -m unittest discover
 ```
 
-The suite has 178 tests, and 3 of them skip unless optional datasets are present.
+The suite has 355 tests, and 3 of them skip unless optional datasets are present.
 
 ## Future plans
 
