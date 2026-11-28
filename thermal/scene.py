@@ -29,6 +29,7 @@ was reported about the tunnels, and none of them was measured.
 
 from dataclasses import dataclass, field
 from typing import Iterator
+from zlib import crc32
 
 import numpy as np
 
@@ -86,12 +87,23 @@ class Surface:
         ambient = np.asarray(ambient_c, dtype=np.float64)
         own = self.temperature_c + (ambient - BASE_AMBIENT_C if self.tracks_ambient else 0.0)
         if self.flicker_c and self.flicker_hz:
-            phase = (abs(hash(self.box.name)) % 1000) / 1000.0 * 2 * np.pi
+            phase = flicker_phase(self.box.name)
             own = own + self.flicker_c * np.sin(2 * np.pi * self.flicker_hz * timestamp_s + phase)
         reflected = ambient if self.reflected_c is None else np.full_like(ambient, self.reflected_c)
         mixed = (self.emissivity * (own + ZERO_C_K) ** 4
                  + (1.0 - self.emissivity) * (reflected + ZERO_C_K) ** 4)
         return mixed ** 0.25 - ZERO_C_K
+
+
+def flicker_phase(name: str) -> float:
+    """A fixed phase offset for a named surface, so a seeded run repeats.
+
+    `hash` of a string is salted differently in every Python process, so using
+    it here made the rendered frames, and the deltas measured from them, move
+    between runs that asked for the same seed. CRC32 is not a good hash; it only
+    has to be the same one next time.
+    """
+    return (crc32(name.encode("utf-8")) % 1000) / 1000.0 * 2 * np.pi
 
 
 BASE_AMBIENT_C = 37.0          # about 100 F, as reported for the tunnels

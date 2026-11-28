@@ -1,13 +1,15 @@
 """Synthetic tunnel scenes: grey-body apparent temperature and the sensor model."""
 
 from dataclasses import replace
+import subprocess
+import sys
 import unittest
 
 import numpy as np
 
 from thermal.frames import CELSIUS, RELATIVE, ThermalFrame
 from thermal.scene import (BASE_AMBIENT_C, POCKET_CENTER_M, Surface, TunnelScene,
-                           ambient_c, tunnel_surfaces)
+                           ambient_c, flicker_phase, tunnel_surfaces)
 from thermal.sensor import SensorModel, colourise
 from scope.synthetic import Box
 
@@ -193,6 +195,47 @@ class ThermalFrameValidationTests(unittest.TestCase):
         values[0, 0] = np.nan
         with self.assertRaises(ValueError):
             replace(frame, values=values).validate()
+
+RENDER_A_SMALL_SCENE = """
+import numpy as np
+from thermal.scene import TunnelScene
+from thermal.sensor import SensorModel
+scene = TunnelScene(frames=6, sensor=SensorModel(width=64, height=48), render_rgbd=False)
+print(repr(float(sum(p.apparent_c.sum() for p in scene.render_pass()))))
+"""
+
+
+class ReproducibilityTests(unittest.TestCase):
+    """A seeded run has to give the same numbers in a different process.
+
+    `hash` of a string is salted per process, so a phase taken from it moved the
+    rendered frames between runs that asked for the same seed. Only a flickering
+    surface was affected, and only by a fraction of a degree, which is exactly
+    the kind of drift that is read as a real change when two visits are
+    compared. The test spends a subprocess because that is the only place the
+    difference showed.
+    """
+
+    def _render_in_a_new_process(self) -> float:
+        result = subprocess.run([sys.executable, "-c", RENDER_A_SMALL_SCENE],
+                                capture_output=True, text=True, check=True)
+        return float(result.stdout.strip())
+
+    def test_the_same_scene_renders_the_same_in_another_process(self):
+        # Six frames, because the flickering surface is two thirds of the way
+        # along and a shorter walk never looks at it.
+        here = TunnelScene(frames=6, sensor=SensorModel(width=64, height=48),
+                           render_rgbd=False)
+        mine = float(sum(p.apparent_c.sum() for p in here.render_pass()))
+        self.assertEqual(self._render_in_a_new_process(), mine)
+
+    def test_the_flicker_phase_is_pinned(self):
+        """A literal, so swapping the digest back for `hash` fails here first."""
+        self.assertAlmostEqual(flicker_phase("leak plume"), 5.7616809, places=6)
+        self.assertEqual(flicker_phase("leak plume"), flicker_phase("leak plume"))
+
+    def test_different_surfaces_get_different_phases(self):
+        self.assertNotEqual(flicker_phase("leak plume"), flicker_phase("failed trap"))
 
 
 if __name__ == "__main__":
