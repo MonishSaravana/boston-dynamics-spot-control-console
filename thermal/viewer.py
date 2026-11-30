@@ -222,7 +222,7 @@ def _numbered(run):
 
 def _ambient_panel(axis, run, suffix):
     axis.plot(run.camera_positions[:, 1], run.ambient, color="#eb9c4a", linewidth=1.6)
-    axis.set_xlabel("distance along the tunnel (m)")
+    axis.set_xlabel("distance along the walk (m)")
     axis.set_ylabel(f"ambient ({suffix})")
     axis.set_title("Ambient, as the frame median of the raw reading, against where the robot "
                    "was. It carries the sensor's offset,\nand it leads the warm stretch it "
@@ -357,3 +357,239 @@ def save_scored_overview(run, score, path: Path) -> Path:
                  transform=listing.transAxes, va="top", ha="left", fontsize=8.5,
                  family="monospace", color="#2d3340")
     return _write_figure(figure, path)
+
+
+def _room_cloud(run, stride: int = 9):
+    """The mapped surfaces, rebuilt from the frames the run already integrated."""
+    mapping = VoxelMap(run.occupancy.config)
+    for frame in run.frames:
+        if frame.rgbd is not None:
+            mapping.integrate(frame.rgbd)
+    points, colours, _ = mapping.cloud()
+    if not len(points):
+        return np.zeros((0, 3)), np.zeros((0, 3))
+    return points[::stride], (colours[::stride] / 255.0)
+
+
+def save_map_view(run, path: Path, *, simulated: bool = True,
+                  elevation_deg: float = 18.0, azimuth_deg: float = -72.0) -> Path:
+    """A still of the 3D map: mapped surfaces, the walk, and where the heat is.
+
+    The recording is the thing to explore, but it needs Rerun open and someone
+    driving it. This is the same content as one picture that can be put in a
+    slide or handed to someone who is not going to install anything, which is
+    most people most of the time.
+
+    Two panels rather than one, because a single 3D view hides exactly the
+    thing people want to check: the plan view underneath says where in the room
+    each place is, with no perspective to argue about.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
+    suffix = unit_suffix(run.units).strip()
+    points, colours = _room_cloud(run)
+    hot, deltas = run.field_map.hot_voxels()
+    track = np.asarray(run.camera_positions, dtype=float)
+    findings = sorted(run.findings, key=lambda item: item.finding_id)
+
+    figure = plt.figure(figsize=(13.5, 9.2))
+    grid = figure.add_gridspec(1, 2, width_ratios=[1.32, 1.0], wspace=0.08,
+                               left=0.02, right=0.97, top=0.90, bottom=0.08)
+    space = figure.add_subplot(grid[0], projection="3d")
+    plan = figure.add_subplot(grid[1])
+
+    # -- the 3D view -------------------------------------------------------
+    if len(points):
+        space.scatter(points[:, 0], points[:, 1], points[:, 2], s=1.4, c=colours,
+                      alpha=0.42, linewidths=0, depthshade=False)
+    if len(hot):
+        strength = np.clip(deltas / max(float(deltas.max()), 1e-6), 0.25, 1.0)
+        space.scatter(hot[:, 0], hot[:, 1], hot[:, 2], s=7.0,
+                      c=matplotlib.colormaps["autumn_r"](strength), alpha=0.55,
+                      linewidths=0, depthshade=False)
+    if len(track) > 1:
+        space.plot(track[:, 0], track[:, 1], track[:, 2], color="#23dadb", linewidth=2.0)
+        space.scatter(*track[0], color="#23dadb", s=34, marker="o")
+    for number, finding in enumerate(findings, start=1):
+        x, y, z = finding.position
+        colour = REPORTED_COLOUR if finding.reported else SET_ASIDE_COLOUR
+        space.scatter([x], [y], [z], s=190, facecolor=colour, edgecolor="white",
+                      linewidths=1.4, depthshade=False, zorder=5)
+        space.text(x, y, z + 0.22, str(number), color="#1d2330", fontsize=10,
+                   fontweight="bold", ha="center")
+    _room_box(space, points, track)
+    space.set_xlabel("across the room (m)", fontsize=8)
+    space.set_ylabel("distance along the walk (m)", fontsize=8)
+    space.set_zlabel("height (m)", fontsize=8)
+    space.tick_params(labelsize=7)
+    space.view_init(elev=elevation_deg, azim=azimuth_deg)
+    space.set_box_aspect(None, zoom=0.86)
+
+    # -- the plan view -----------------------------------------------------
+    if len(points):
+        plan.scatter(points[:, 0], points[:, 1], s=1.6, c=colours, alpha=0.40, linewidths=0)
+    if len(hot):
+        plan.scatter(hot[:, 0], hot[:, 1], s=6.0, color="#f0a33a", alpha=0.30, linewidths=0)
+    if len(track) > 1:
+        plan.plot(track[:, 0], track[:, 1], color="#23dadb", linewidth=2.0, zorder=4)
+    for number, finding in enumerate(findings, start=1):
+        x, y, _ = finding.position
+        colour = REPORTED_COLOUR if finding.reported else SET_ASIDE_COLOUR
+        plan.scatter([x], [y], s=220, facecolor=colour, edgecolor="white",
+                     linewidths=1.4, zorder=6)
+        plan.annotate(str(number), (x, y), ha="center", va="center",
+                      fontsize=9, fontweight="bold", color="white", zorder=7)
+        plan.annotate(f"+{finding.peak_delta:.0f} {suffix}", (x, y),
+                      textcoords="offset points", xytext=(13, 7), ha="left",
+                      fontsize=8.5, color="#2d3340", zorder=7)
+    if len(points):
+        margin = 0.35
+        plan.set_xlim(points[:, 0].min() - margin, points[:, 0].max() + margin)
+        plan.set_ylim(points[:, 1].min() - margin, points[:, 1].max() + margin)
+    plan.set_aspect("equal")
+    plan.set_xlabel("across the room (m)", fontsize=9)
+    plan.set_ylabel("distance along the walk (m)", fontsize=9)
+    plan.set_title("looking down on the room", fontsize=10, color="#2d3340")
+    plan.grid(alpha=0.18, linewidth=0.6)
+    plan.tick_params(labelsize=8)
+    for edge in ("top", "right"):
+        plan.spines[edge].set_visible(False)
+
+    reported = len(run.reported_findings)
+    provenance = ("simulated room, no robot involved" if simulated
+                  else "built from robot captures")
+    figure.suptitle(
+        f"{run.scene_name}: the map built while walking "
+        f"{run.route_length_m:.1f} m  -  {reported} "
+        f"{'place' if reported == 1 else 'places'} worth looking at  ({provenance})",
+        fontsize=12, color="#1d2330", y=0.965)
+    figure.legend(handles=[
+        Line2D([], [], color="#23dadb", linewidth=2.0, label="where the robot walked"),
+        Line2D([], [], marker="o", linestyle="none", markersize=7,
+               markerfacecolor="#f0a33a", markeredgecolor="none", alpha=0.75,
+               label="warmer than the surface around it"),
+        Line2D([], [], marker="o", linestyle="none", markersize=9,
+               markerfacecolor=REPORTED_COLOUR, markeredgecolor="white",
+               label="a place to look at"),
+        Line2D([], [], marker="o", linestyle="none", markersize=9,
+               markerfacecolor=SET_ASIDE_COLOUR, markeredgecolor="white",
+               label="set aside, still in the record")],
+        loc="lower center", ncol=4, fontsize=9, frameon=False,
+        bbox_to_anchor=(0.5, 0.005))
+    return _write_figure(figure, path)
+
+
+def _room_box(axis, points: np.ndarray, track: np.ndarray) -> None:
+    """Draw the room at its own proportions.
+
+    Forcing one cube over all three axes puts a 2.9 m ceiling inside an 8 m box
+    and leaves most of the picture empty. Each axis gets its own range and the
+    box is shaped to match, so a metre is still a metre in every direction and
+    a long low room looks long and low.
+    """
+    stack = [item for item in (points, track) if len(item)]
+    if not stack:
+        return
+    everything = np.vstack(stack)
+    low, high = everything.min(axis=0) - 0.2, everything.max(axis=0) + 0.2
+    low[2] = min(low[2], 0.0)
+    axis.set_xlim(low[0], high[0])
+    axis.set_ylim(low[1], high[1])
+    axis.set_zlim(low[2], high[2])
+    axis.set_box_aspect(tuple(np.maximum(high - low, 0.1)))
+
+
+def save_thermal_frame(thermal, path: Path) -> tuple[Path, float, float, bool]:
+    """One thermal frame as a picture, with a scale on it.
+
+    This is the picture that answers "does the camera work at all". It needs no
+    depth, no pointing, no tag and no map, so it is drawn straight from a frame
+    and written before anything that could fail.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from .frames import CELSIUS
+
+    values = thermal.values
+    low, high = float(np.percentile(values, 1)), float(np.percentile(values, 99))
+    celsius = thermal.units == CELSIUS
+    figure, axis = plt.subplots(figsize=(7.0, 5.6))
+    drawn = axis.imshow(values, cmap="inferno", vmin=low, vmax=max(high, low + 1e-3))
+    axis.set_xticks([])
+    axis.set_yticks([])
+    axis.set_title(f"what the thermal camera sees  ({values.shape[1]}x{values.shape[0]})")
+    bar = figure.colorbar(drawn, ax=axis, fraction=0.046, pad=0.03)
+    bar.set_label("degrees C" if celsius else "relative brightness, not temperature")
+    hottest = np.unravel_index(int(values.argmax()), values.shape)
+    axis.plot(hottest[1], hottest[0], marker="o", markersize=14, markerfacecolor="none",
+              markeredgecolor="#35dadb", markeredgewidth=1.6)
+    axis.annotate(f"hottest {values.max():.1f}" + (" C" if celsius else ""),
+                  (hottest[1], hottest[0]), textcoords="offset points", xytext=(14, 10),
+                  color="#35dadb", fontsize=9)
+    figure.text(0.5, 0.025,
+                ("Absolute temperatures carry the payload's own offset, which has not "
+                 "been calibrated.\nDifferences across the frame do not."
+                 if celsius else
+                 "The colourised path has no temperature scale: this is an ordering, "
+                 "not degrees."),
+                ha="center", fontsize=8, color="#5a6068")
+    figure.subplots_adjust(bottom=0.14)
+    return _write_figure(figure, path), low, high, celsius
+
+
+def thermal_over_visual(values: np.ndarray, thermal_K, rgb: np.ndarray, visual_K,
+                        *, low: float, high: float, alpha: float = 0.6
+                        ) -> tuple[np.ndarray, tuple[int, int, int, int] | None]:
+    """The thermal image painted over the visual one, plus the box it covers.
+
+    This is the picture people ask for first, and it rests on an assumption that
+    has to be said out loud: the two cameras are treated as sharing one optical
+    centre, so a ray is carried between them by its direction alone. That is
+    false on the robot. The IR camera sits beside the visual one, and the
+    parallax between them grows as a surface gets closer, so near things are
+    offset while far things line up. Correcting it needs the extrinsic between
+    the two, which has not been measured on this payload.
+
+    So: good enough to point at a wall across a room and say "that patch, there",
+    and not good enough to measure from. Findings are placed from depth, never
+    from this.
+
+    The IR lens is much narrower than the visual one, so the thermal only covers
+    a box in the middle of the frame. The box comes back with the image, because
+    a viewer who does not know it is there reads the uncovered edges as cold.
+    """
+    import matplotlib
+
+    if rgb.ndim != 3 or rgb.shape[2] != 3:
+        raise ValueError("the visual image must be HxWx3")
+    height, width = rgb.shape[:2]
+    vv, uu = np.mgrid[:height, :width]
+    # Direction of each visual ray, then straight back onto the thermal array.
+    x = (uu - visual_K.cx) / visual_K.fx
+    y = (vv - visual_K.cy) / visual_K.fy
+    tu = np.rint(x * thermal_K.fx + thermal_K.cx).astype(np.int64)
+    tv = np.rint(y * thermal_K.fy + thermal_K.cy).astype(np.int64)
+    inside = ((tu >= 0) & (tu < values.shape[1]) & (tv >= 0) & (tv < values.shape[0]))
+    if not inside.any():
+        return rgb.copy(), None
+
+    sampled = values[np.clip(tv, 0, values.shape[0] - 1),
+                     np.clip(tu, 0, values.shape[1] - 1)]
+    span = max(high - low, 1e-6)
+    hot = matplotlib.colormaps["inferno"](np.clip((sampled - low) / span, 0.0, 1.0))[..., :3]
+
+    # Grey the visual underneath so the thermal reads as the layer on top.
+    grey = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    base = np.repeat(grey[..., None], 3, axis=2) / 255.0
+    blended = base.copy()
+    weight = alpha * inside[..., None]
+    blended = blended * (1 - weight) + hot * weight
+    out = (np.clip(blended, 0, 1) * 255).astype(np.uint8)
+
+    rows, cols = np.nonzero(inside)
+    box = (int(cols.min()), int(rows.min()), int(cols.max()) + 1, int(rows.max()) + 1)
+    return out, box
