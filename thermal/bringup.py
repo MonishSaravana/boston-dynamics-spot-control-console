@@ -168,9 +168,10 @@ def check_this_machine(session: BringUp) -> None:
 # -- the robot ----------------------------------------------------------------
 
 
-def connect(session: BringUp, host: str, user: str, password: str, mode: str):
+def connect(session: BringUp, host: str, user: str, password: str, mode: str,
+            limits=None):
     """Authenticate and open the read-only clients. Returns the source or None."""
-    from .spot_source import SpotThermalSource, ThermalCalibration
+    from .spot_source import SpotThermalSource, ThermalCalibration, ThermalLimits
 
     session.say("")
     session.say(f"2. the robot at {host}")
@@ -180,7 +181,8 @@ def connect(session: BringUp, host: str, user: str, password: str, mode: str):
 
     def open_clients():
         source["it"] = SpotThermalSource.connect(
-            host, user, password, mode=mode, calibration=ThermalCalibration())
+            host, user, password, mode=mode, calibration=ThermalCalibration(),
+            limits=limits or ThermalLimits())
         return "authenticated, clock synced, read-only clients open"
     stage = session.record("connect", open_clients,
                            consequence="join Spot's Wi-Fi and check the address. "
@@ -561,7 +563,11 @@ def run_bringup(args) -> int:
             session.say("or pass --password.")
             return 1
 
-        source = connect(session, args.host, args.user, password, args.mode)
+        from .spot_source import ThermalLimits
+        limits = ThermalLimits(payload_c=args.max_payload_c,
+                               battery_c=args.max_battery_c,
+                               motor_c=args.max_motor_c)
+        source = connect(session, args.host, args.user, password, args.mode, limits)
         if source is None:
             return 1
         settle_byte_order(session, source)

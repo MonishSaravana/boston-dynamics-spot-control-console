@@ -258,6 +258,16 @@ class BringUpTests(unittest.TestCase):
         folder, _ = self._run(extra=["--tunnel"])
         self.assertEqual(self._diagnostics(folder)["arguments"]["room"], False)
 
+    def test_the_heat_limits_can_be_moved_from_the_command_line(self):
+        """The abort temperature decides whether a demo finishes.
+
+        42 C leaves a margin under the payload's 45 C rating, which is right
+        when nobody is watching the number. In a warm room with someone
+        standing over it, being able to raise it beats losing the run.
+        """
+        folder, _ = self._run(extra=["--max-payload-c", "44"])
+        self.assertEqual(self._diagnostics(folder)["arguments"]["max_payload_c"], 44.0)
+
     def test_the_password_is_never_written_down(self):
         folder, _ = self._run()
         self.assertNotIn("password", self._diagnostics(folder)["arguments"])

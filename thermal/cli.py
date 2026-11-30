@@ -735,6 +735,14 @@ argv: list[str] | None = None) -> int:
                          help="a tunnel: apply the plausible-height band for pipework")
     bringup.add_argument("--no-height-band", action="store_true",
                          help="report findings at every height, even with --tunnel")
+    bringup.add_argument("--max-payload-c", type=float, default=42.0,
+                         help="stop the run if the payload gets this hot. The Spot CAM+IR "
+                              "is rated to 45 C; 42 leaves a margin. Raise it only if you "
+                              "are watching the number yourself")
+    bringup.add_argument("--max-battery-c", type=float, default=52.0,
+                         help="stop the run if the battery gets this hot")
+    bringup.add_argument("--max-motor-c", type=float, default=85.0,
+                         help="stop the run if any motor gets this hot")
     bringup.add_argument("--output", type=str, default=None,
                          help="where to write (default runs/bringup-<timestamp>)")
     bringup.add_argument("--no-open", action="store_true",
