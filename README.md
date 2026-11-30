@@ -142,7 +142,24 @@ producing a list of places worth looking at. It reuses this project's projection
 recording code as a library and does not change the console. Full description and the design
 decisions behind it are in [the plan](docs/thermal-inspection-plan.md).
 
-Try it without a robot:
+Try it without a robot. This renders a simulated room — a radiator, two laptops, a person, a
+cold window — and writes the same pictures a real run writes:
+
+```sh
+.venv/bin/python -m thermal demo
+```
+
+It names a folder holding `thermal-frame.png` (one frame with a Celsius scale),
+`map-3d.png` (the room, the walk and the numbered places) and `overview.png`. Add
+`--place tunnel` for the steam-tunnel fixture instead, or `--realistic` to blur and roughen
+the frames towards what a real uncooled array on a moving robot produces: the fixture is built
+from flat boxes, so its edges are sharper than any lens gives.
+
+**Nothing is recognised.** There is no object detection and no model. A finding is "this patch
+of surface is N degrees warmer than the surface around it, and it is here". It cannot say what
+the warm thing is, and no output claims to.
+
+For the full synthetic run, with the Rerun recording:
 
 ```sh
 .venv/bin/python -m thermal inspect --output runs/tunnel-demo
@@ -161,7 +178,12 @@ Before a robot session, `.venv/bin/python -m thermal check --host 192.168.80.3` 
 capture path, the temperatures the heat abort needs, and whether Spot sees any fiducials, without
 commanding anything.
 
-On a robot, run `Start Thermal Inspection.command`. It reads only: no lease, no E-stop, no
+On a robot, run `Start Thermal Inspection.command`. It asks where you are — a room, a tunnel, a
+repeat visit, or the no-robot demo above — and a room is the default: in a room every height is
+reported, while a tunnel applies a plausible-height band for pipework. The one-page version for a
+first session is [the bring-up crib sheet](docs/bringup-crib-sheet.md).
+
+It reads only: no lease, no E-stop, no
 movement commands. You drive with the tablet, which keeps the E-stop. **That window is not an
 E-stop**, unlike `Start Spot.command`, which is one because the console commands motion. The run
 stops itself if the payload or the robot gets too hot, and also if it stops being able to read
@@ -174,7 +196,7 @@ To run the tests:
 .venv/bin/python -m unittest discover
 ```
 
-The suite has 355 tests, and 3 of them skip unless optional datasets are present.
+The suite has 392 tests, and 3 of them skip unless optional datasets are present.
 
 ## Future plans
 
