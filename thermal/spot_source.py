@@ -182,7 +182,8 @@ def _counts_to_celsius(counts: np.ndarray) -> np.ndarray:
     return (counts.astype(np.float32) * KELVIN_PER_COUNT - ZERO_C_K).astype(np.float32)
 
 
-def decode_raw_ir(data: bytes, width: int, height: int, *, check: bool = True) -> np.ndarray:
+def decode_raw_ir(data: bytes, width: int, height: int, *, check: bool = True,
+                  swap: bool = True) -> np.ndarray:
     """Raw IR counts to Celsius, per `spot_cam/logging.proto:134`.
 
     The proto gives the scale and says nothing about byte order, so the swap
@@ -193,22 +194,27 @@ def decode_raw_ir(data: bytes, width: int, height: int, *, check: bool = True) -
     is not, the error names byte order first and says what the other order
     would have given. That is the one diagnosis impossible to make afterwards
     from a recording, and it takes one frame at the robot to settle.
+
+    `swap` is that assumption made explicit. `probe_byte_order` decides it once
+    against a real frame and pins it for the run, so the guess only stands where
+    nobody has looked.
     """
     counts = np.frombuffer(data, dtype=np.uint16)
     if counts.size != width * height:
         raise ThermalSourceError(
             f"IR frame was {counts.size} samples, expected {width * height}")
-    values = _counts_to_celsius(counts.byteswap().reshape(height, width))
+    ordered = counts.byteswap() if swap else counts
+    values = _counts_to_celsius(ordered.reshape(height, width))
     if not check:
         return values
     wrong = _implausible(values)
     if wrong is None:
         return values
-    other = _counts_to_celsius(counts.reshape(height, width))
+    other = _counts_to_celsius((counts if swap else counts.byteswap()).reshape(height, width))
     other_median = float(np.median(other))
     hint = (f"the other byte order gives a median of {other_median:.0f} C and is plausible "
-            f"throughout, so this frame is almost certainly being byteswapped when it "
-            f"should not be"
+            f"throughout, so this frame is almost certainly being read in the wrong byte "
+            f"order. Run `python -m thermal bringup`, which settles this from a frame"
             if _implausible(other) is None else
             f"the other byte order gives a median of {other_median:.0f} C and is no better, "
             f"so the scale or the pixel format is wrong rather than the byte order")
@@ -255,6 +261,78 @@ def decode_colourised_ir(data: bytes) -> np.ndarray:
     return np.clip((image - low) / span, 0.0, 1.0).astype(np.float32)
 
 
+@dataclass(frozen=True)
+class ByteOrderProbe:
+    """What one real frame says about the byte order of the raw IR buffer.
+
+    `spot_cam/logging.proto:134` gives the 0.1 K scale and not the endianness,
+    and reading it the wrong way round produces a full frame of plausible-looking
+    numbers that are not temperatures. That is the one thing about this payload
+    that cannot be diagnosed afterwards from a recording, so it is settled here,
+    from a frame, before anything is measured.
+
+    Both orders are decoded and compared. A real scene has a median somewhere
+    near room temperature and a spread of tens of degrees, not hundreds; a frame
+    read the wrong way round scrambles the high and low bytes of every pixel and
+    looks nothing like that. When only one order looks like a thermal image of a
+    room, that is the answer. When both do, this says so rather than guessing,
+    and the run keeps the documented assumption.
+    """
+
+    swap: bool                      # the order this probe chose
+    decided: bool                   # False when both orders looked alike
+    swapped_median_c: float
+    swapped_spread_c: float
+    plain_median_c: float
+    plain_spread_c: float
+    width: int
+    height: int
+
+    @property
+    def chosen_median_c(self) -> float:
+        return self.swapped_median_c if self.swap else self.plain_median_c
+
+    def describe(self) -> str:
+        order = "byteswapped" if self.swap else "as it arrives"
+        if not self.decided:
+            return (f"both byte orders look possible ({self.swapped_median_c:.0f} C swapped, "
+                    f"{self.plain_median_c:.0f} C not). Keeping the documented assumption "
+                    f"({order}). Point the camera at something you know is hot and run this "
+                    f"again to settle it")
+        other = (f"the other order gives {self.plain_median_c:.0f} C" if self.swap
+                 else f"the other order gives {self.swapped_median_c:.0f} C")
+        return (f"reading the buffer {order}: median {self.chosen_median_c:.0f} C, "
+                f"spread {self.swapped_spread_c if self.swap else self.plain_spread_c:.0f} C "
+                f"({other}, which is not a picture of a room)")
+
+    def summary(self) -> dict:
+        return {"swap": self.swap, "decided": self.decided,
+                "swapped_median_c": self.swapped_median_c,
+                "swapped_spread_c": self.swapped_spread_c,
+                "plain_median_c": self.plain_median_c,
+                "plain_spread_c": self.plain_spread_c,
+                "width": self.width, "height": self.height}
+
+
+# A frame of a room, a tunnel or a plant sits in here. Wider than the merely
+# physically possible band, because this one has to tell a real scene from a
+# scrambled one, not just reject the absurd.
+ROOM_LIKE_MEDIAN_C = (-20.0, 80.0)
+ROOM_LIKE_SPREAD_C = 400.0
+
+
+def _room_like(values: np.ndarray) -> bool:
+    """Whether this could be a thermal image of a room someone is standing in."""
+    low, high = ROOM_LIKE_MEDIAN_C
+    median = float(np.median(values))
+    spread = float(np.percentile(values, 99.0) - np.percentile(values, 1.0))
+    return low <= median <= high and spread <= ROOM_LIKE_SPREAD_C
+
+
+def _spread(values: np.ndarray) -> float:
+    return float(np.percentile(values, 99.0) - np.percentile(values, 1.0))
+
+
 class SpotThermalSource:
     """One capture at a time from a real Spot, behind the synthetic source's interface.
 
@@ -270,7 +348,7 @@ class SpotThermalSource:
                  limits: ThermalLimits = ThermalLimits(), mode: str = "auto",
                  visual_source: str = DEFAULT_VISUAL, depth_source: str = DEFAULT_DEPTH,
                  keep_logpoints: bool = False, timeout_s: float = 12.0,
-                 blind_checks_before_abort: int = 3):
+                 blind_checks_before_abort: int = 3, swap_bytes: bool = True):
 
         self.rgbd_source = rgbd_source
         self.media_log = media_log
@@ -284,6 +362,10 @@ class SpotThermalSource:
         self.visual_source, self.depth_source = visual_source, depth_source
         self.keep_logpoints = keep_logpoints
         self.timeout_s = timeout_s
+        # The byte order of the raw IR buffer. True is the assumption the proto
+        # does not state; `probe_byte_order` replaces it with a measurement.
+        self.swap_bytes = bool(swap_bytes)
+        self.byte_order_probe: ByteOrderProbe | None = None
         # Not being able to read a temperature is not the same as reading a
         # safe one. A few failures in a row stop the run on their own.
         self.blind_checks_before_abort = max(1, int(blind_checks_before_abort))
@@ -368,7 +450,8 @@ class SpotThermalSource:
                 if point.image_params.format == image_pb2.Image.PIXEL_FORMAT_GREYSCALE_U16:
                     try:
                         values = decode_raw_ir(data, point.image_params.width,
-                                               point.image_params.height)
+                                               point.image_params.height,
+                                               swap=self.swap_bytes)
                     except ThermalSourceError as exc:
                         if self.mode != "auto":
                             raise
@@ -403,6 +486,66 @@ class SpotThermalSource:
         cycle = time.monotonic() - started
         self.cycle_times_s.append(cycle)
         return values, units, cycle
+
+    def raw_ir_frame(self) -> tuple[bytes, int, int, int]:
+        """One raw IR buffer, undecoded, with the shape and format the payload gave it.
+
+        Kept separate from `capture_thermal` because the byte-order probe and
+        the saved diagnostic sample both need the bytes before anything has
+        interpreted them.
+        """
+        from bosdyn.api.spot_cam import camera_pb2, logging_pb2
+
+        point = self.media_log.store(camera_pb2.Camera(name=IR_CAMERA),
+                                     logging_pb2.Logpoint.STILLIMAGE)
+        deadline = time.monotonic() + self.timeout_s
+        while point.status != logging_pb2.Logpoint.COMPLETE:
+            if time.monotonic() > deadline:
+                raise ThermalSourceError(
+                    f"the payload did not finish a capture within {self.timeout_s:.0f} s")
+            point = self.media_log.get_status(point)
+        try:
+            point, data = self.media_log.retrieve_raw_data(point)
+            return (data, point.image_params.width, point.image_params.height,
+                    point.image_params.format)
+        finally:
+            if not self.keep_logpoints:
+                try:
+                    self.media_log.delete(point)
+                except Exception as exc:   # noqa: BLE001 - storage cleanup is best effort
+                    self.warnings.append(f"could not delete a log point: {exc}")
+
+    def probe_byte_order(self) -> ByteOrderProbe:
+        """Settle the byte order against a real frame, and pin it for this run.
+
+        Returns the comparison as well as the verdict, so the run can print what
+        it saw rather than asking anyone to trust it.
+        """
+        from bosdyn.api import image_pb2
+
+        data, width, height, image_format = self.raw_ir_frame()
+        if image_format != image_pb2.Image.PIXEL_FORMAT_GREYSCALE_U16:
+            raise ThermalSourceError(
+                f"the payload returned image format {image_format}, not the 16-bit greyscale "
+                f"the protocol describes, so there is no byte order to settle. This run can "
+                f"only go ahead in relative units.")
+        swapped = decode_raw_ir(data, width, height, check=False, swap=True)
+        plain = decode_raw_ir(data, width, height, check=False, swap=False)
+        swapped_ok, plain_ok = _room_like(swapped), _room_like(plain)
+        if swapped_ok != plain_ok:
+            swap, decided = swapped_ok, True
+        else:
+            swap, decided = self.swap_bytes, False
+        probe = ByteOrderProbe(swap, decided,
+                               float(np.median(swapped)), _spread(swapped),
+                               float(np.median(plain)), _spread(plain), width, height)
+        self.swap_bytes = probe.swap
+        self.byte_order_probe = probe
+        if not decided:
+            self.warnings.append(
+                f"the byte order of the raw IR buffer could not be settled from a frame: "
+                f"{probe.describe()}")
+        return probe
 
     def _settle(self, mode: str, warning: str | None = None) -> None:
         if self.mode in ("auto", mode):
@@ -599,6 +742,10 @@ class SpotThermalSource:
     def status(self) -> dict:
         cycles = np.array(self.cycle_times_s) if self.cycle_times_s else np.zeros(0)
         return {"mode": self.active_mode, "captures": self.captures,
+                "byte_order": (self.byte_order_probe.summary()
+                               if self.byte_order_probe else
+                               {"swap": self.swap_bytes, "decided": False,
+                                "note": "assumed, never probed against a frame"}),
                 "median_cycle_s": float(np.median(cycles)) if len(cycles) else None,
                 "achieved_hz": float(1.0 / np.median(cycles))
                 if len(cycles) and np.median(cycles) > 0 else None,
