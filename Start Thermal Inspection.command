@@ -33,56 +33,95 @@ if ! "$python" -c 'import bosdyn.client, numpy, scipy, PIL, rerun' 2>/dev/null; 
     fail "The Python environment is missing packages this needs. Run:" \
          "  .venv/bin/python -m pip install -r requirements-console.txt"
 fi
-if pgrep -f 'python -m thermal live' >/dev/null 2>&1; then
+if pgrep -f 'python -m thermal (live|bringup)' >/dev/null 2>&1; then
     fail "A thermal run is already going in another window. Quit that one first."
 fi
 
-# 2. The robot: reachable on this network before anything starts.
+# 2. What to run. Everything stays on this machine; nothing is fetched or uploaded.
+echo
+echo "Thermal, reading only. No lease, no E-stop, no movement commands."
+echo "  Power on and stand the robot from the tablet. You drive; this watches."
+echo "  Ctrl-C finishes the recording and writes everything it has."
+echo "  It stops itself if the payload or the robot gets too hot."
+echo
+echo "  Where are you?"
+echo "  1  In a room      (default) a classroom, lab, workshop, anywhere indoors."
+echo "                    Warm things at any height are reported, so a laptop on a"
+echo "                    desk counts. No AprilTag needed."
+echo "  2  In a tunnel    a steam tunnel with pipework overhead. Only findings"
+echo "                    between 1.0 and 2.1 m off the floor are reported; the rest"
+echo "                    are set aside, with the reason kept."
+echo
+echo "  Other things this can do:"
+echo "  3  Repeat visit   measure against a route saved on an earlier run."
+echo "  4  Show me first  no robot at all. Renders a simulated room and writes the"
+echo "                    same pictures a real run writes, so you can see the output"
+echo "                    before you need it."
+echo
+read -r "choice?Press Return for a room, or 2 / 3 / 4: "
+echo
+
+# 3. The offline demo touches nothing and needs no robot, so it runs here.
+if [[ "$choice" == "4" ]]; then
+    "$python" -m thermal demo --place room ${=THERMAL_ARGS:-}
+    exit_code=$?
+    pause
+    exit $exit_code
+fi
+
+# 4. The robot: reachable on this network before anything starts.
 echo "Looking for Spot at $host…"
 if ! nc -z -G 3 "$host" 443 >/dev/null 2>&1; then
     fail "Spot at $host is not reachable." \
          "  Join Spot's Wi-Fi (the network name is printed on the robot), then run this again." \
-         "  If the robot has another address, run: SPOT_HOST=<address> zsh \"Start Thermal Inspection.command\""
+         "  If the robot has another address, run: SPOT_HOST=<address> zsh \"Start Thermal Inspection.command\"" \
+         "  To see what the output looks like without a robot, run this again and choose 4."
 fi
 
-# 3. The password: the same Keychain entry the console saves, asked for once.
+# 5. The password: the same Keychain entry the console saves, asked for once.
 if ! security find-generic-password -s "$service" -a "$user_name" >/dev/null 2>&1; then
     echo "Save the Spot password for '$user_name' once. It goes in your macOS Keychain, not in any file."
     security add-generic-password -s "$service" -a "$user_name" -w || { pause; exit 1; }
 fi
 password="$(security find-generic-password -s "$service" -a "$user_name" -w)" || { pause; exit 1; }
 
-# 4. The run. Everything stays on this machine; nothing is fetched or uploaded.
-echo
-echo "Thermal inspection, reading only. No lease, no E-stop, no movement commands."
-echo "  Power on and stand the robot from the tablet, point the thermal camera, then walk it."
-echo "  Ctrl-C here finishes the recording and writes the report."
-echo "  The run stops itself if the payload or the robot gets too hot."
-echo
-if [[ -n "${THERMAL_ROUTE:-}" ]]; then
-    echo "Measuring against the saved route $THERMAL_ROUTE."
-    route_args=(--route "$THERMAL_ROUTE")
+if [[ "$choice" == "3" ]]; then
+    if [[ -n "${THERMAL_ROUTE:-}" ]]; then
+        echo "Measuring against the saved route $THERMAL_ROUTE."
+        route_args=(--route "$THERMAL_ROUTE")
+    else
+        echo "No saved route given, so this run saves its own for next time."
+        echo "  To compare with a previous visit: THERMAL_ROUTE=runs/<run>/route.json THERMAL_PREVIOUS=runs/<run>"
+        route_args=()
+    fi
+    previous_args=()
+    if [[ -n "${THERMAL_PREVIOUS:-}" ]]; then
+        previous_args=(--previous "$THERMAL_PREVIOUS")
+        echo "Comparing against $THERMAL_PREVIOUS."
+    fi
+    echo
+    SPOT_PASSWORD="$password" "$python" -m thermal live \
+        --host "$host" --user "$user_name" \
+        "${route_args[@]}" "${previous_args[@]}" ${=THERMAL_ARGS:-}
+elif [[ "$choice" == "2" ]]; then
+    echo "Tunnel: the plausible-height band for pipework is on."
+    echo
+    SPOT_PASSWORD="$password" "$python" -m thermal bringup \
+        --host "$host" --user "$user_name" --tunnel ${=THERMAL_ARGS:-}
 else
-    echo "No saved route given, so this run saves its own for next time."
-    echo "  To compare with a previous visit: THERMAL_ROUTE=runs/<run>/route.json THERMAL_PREVIOUS=runs/<run>"
-    route_args=()
+    echo "Room: every height is reported, and no AprilTag is expected."
+    echo
+    SPOT_PASSWORD="$password" "$python" -m thermal bringup \
+        --host "$host" --user "$user_name" --room ${=THERMAL_ARGS:-}
 fi
-previous_args=()
-if [[ -n "${THERMAL_PREVIOUS:-}" ]]; then
-    previous_args=(--previous "$THERMAL_PREVIOUS")
-    echo "Comparing against $THERMAL_PREVIOUS."
-fi
-echo
-
-SPOT_PASSWORD="$password" "$python" -m thermal live \
-    --host "$host" --user "$user_name" \
-    "${route_args[@]}" "${previous_args[@]}" ${THERMAL_ARGS:-}
-status=$?
+exit_code=$?
 unset password
 
-if (( status != 0 )); then
+if (( exit_code != 0 )); then
     echo
-    echo "The run ended with exit $status."
+    echo "That ended with exit $exit_code, which means something that had to work did not."
+    echo "  The bring-up folder printed above has the console, every traceback and the"
+    echo "  telemetry. That folder is the whole diagnosis; nothing else is needed."
     echo "  InvalidLoginError: wrong saved password. Fix it with:"
     echo "    security delete-generic-password -s \"$service\" -a \"$user_name\""
     echo "  Robot unreachable: join Spot's Wi-Fi and check the address ($host)."
