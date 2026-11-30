@@ -41,12 +41,20 @@ class SensorModel:
     nonuniformity_c: float = 0.5   # peak fixed pattern across the array
     noise_c: float = 0.08          # per-pixel, per-frame
     quantisation_c: float = 0.04
+    # Optical and motion blur, as a Gaussian sigma in pixels. Off by default,
+    # because the fixture's published numbers were measured without it and
+    # turning it on everywhere would move them silently. It exists because the
+    # fixture renders flat boxes with exact ray casting, which makes edges
+    # sharper than any real lens produces, and a picture of that is a
+    # misleading thing to show someone as "what the camera sees".
+    blur_px: float = 0.0
     seed: int = 20261123
 
     def __post_init__(self) -> None:
         if self.width <= 0 or self.height <= 0:
             raise ValueError("Sensor dimensions must be positive")
-        for name in ("accuracy_c", "drift_c", "nonuniformity_c", "noise_c", "quantisation_c"):
+        for name in ("accuracy_c", "drift_c", "nonuniformity_c", "noise_c",
+                     "quantisation_c", "blur_px"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} cannot be negative")
 
@@ -85,7 +93,14 @@ class SensorModel:
         if apparent_c.shape != (self.height, self.width):
             raise ValueError("Scene render does not match the sensor array size")
         rng = np.random.default_rng((self.seed, frame_index))
-        values = apparent_c + self.bias_c + self.drift_at(timestamp_s) + self.nonuniformity()
+        scene = apparent_c
+        if self.blur_px > 0:
+            # Before the sensor terms, not after: a lens blurs the scene, and
+            # the array's own fixed pattern and read noise are added to what
+            # lands on it. Blurring afterwards would smooth the noise too.
+            from scipy.ndimage import gaussian_filter
+            scene = gaussian_filter(scene, sigma=self.blur_px, mode="nearest")
+        values = scene + self.bias_c + self.drift_at(timestamp_s) + self.nonuniformity()
         values = values + rng.normal(0.0, self.noise_c, values.shape)
         if self.quantisation_c > 0:
             values = np.round(values / self.quantisation_c) * self.quantisation_c

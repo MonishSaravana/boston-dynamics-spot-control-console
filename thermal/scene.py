@@ -82,10 +82,12 @@ class Surface:
     def center_m(self) -> np.ndarray:
         return (np.asarray(self.box.low) + np.asarray(self.box.high)) / 2.0
 
-    def apparent_c(self, ambient_c: np.ndarray | float, timestamp_s: float) -> np.ndarray:
+    def apparent_c(self, ambient_c: np.ndarray | float, timestamp_s: float,
+                   base_c: float = None) -> np.ndarray:
         """Grey-body apparent temperature, elementwise over the pixels given."""
         ambient = np.asarray(ambient_c, dtype=np.float64)
-        own = self.temperature_c + (ambient - BASE_AMBIENT_C if self.tracks_ambient else 0.0)
+        base = BASE_AMBIENT_C if base_c is None else base_c
+        own = self.temperature_c + (ambient - base if self.tracks_ambient else 0.0)
         if self.flicker_c and self.flicker_hz:
             phase = flicker_phase(self.box.name)
             own = own + self.flicker_c * np.sin(2 * np.pi * self.flicker_hz * timestamp_s + phase)
@@ -116,11 +118,36 @@ TUNNEL_HALF_WIDTH_M = 1.10
 TUNNEL_HEIGHT_M = 2.40
 
 
-def ambient_c(y_m: np.ndarray | float) -> np.ndarray:
-    """Ambient along the corridor: a slow rise plus one hot pocket."""
-    y = np.asarray(y_m, dtype=np.float64)
-    pocket = POCKET_RISE_C * np.exp(-((y - POCKET_CENTER_M) / POCKET_WIDTH_M) ** 2)
-    return BASE_AMBIENT_C + AMBIENT_SLOPE_C_PER_M * y + pocket
+@dataclass(frozen=True)
+class Ambient:
+    """Air temperature along the walk.
+
+    A steam tunnel runs hot and has pockets that lift a whole frame at once,
+    which is the reason the detector works on a difference from the local
+    background rather than an absolute threshold. A room is flat and cool. The
+    same scene machinery renders both; only this profile changes.
+    """
+
+    base_c: float = BASE_AMBIENT_C
+    slope_c_per_m: float = AMBIENT_SLOPE_C_PER_M
+    pocket_rise_c: float = POCKET_RISE_C
+    pocket_center_m: float = POCKET_CENTER_M
+    pocket_width_m: float = POCKET_WIDTH_M
+
+    def __call__(self, y_m: np.ndarray | float) -> np.ndarray:
+        y = np.asarray(y_m, dtype=np.float64)
+        if not self.pocket_rise_c:
+            return self.base_c + self.slope_c_per_m * y
+        pocket = self.pocket_rise_c * np.exp(
+            -((y - self.pocket_center_m) / self.pocket_width_m) ** 2)
+        return self.base_c + self.slope_c_per_m * y + pocket
+
+
+TUNNEL_AMBIENT = Ambient()
+# A room with the heating on, no gradient and no pocket.
+ROOM_AMBIENT = Ambient(base_c=21.0, slope_c_per_m=0.0, pocket_rise_c=0.0)
+
+ambient_c = TUNNEL_AMBIENT
 
 
 def _pipe_run(name: str, x0: float, x1: float, z0: float, z1: float,
@@ -198,6 +225,100 @@ def tunnel_surfaces() -> tuple[Surface, ...]:
     return tuple(surfaces)
 
 
+ROOM_LENGTH_M = 8.0
+ROOM_HALF_WIDTH_M = 2.5
+ROOM_HEIGHT_M = 2.90
+
+
+def classroom_surfaces() -> tuple[Surface, ...]:
+    """A seminar room: desks, two laptops, a radiator, a window, a person.
+
+    This exists to answer a question the tunnel fixture cannot: what a first
+    session in an ordinary room looks like. Nothing here is a steam fitting, and
+    the warm things are the warm things a room actually has. The temperatures
+    are ordinary indoor values, not measurements of any particular room.
+
+    Two of these are here to be awkward on purpose. The window is colder than
+    everything else, so a colour scale that assumes hot-is-interesting has
+    something to get wrong. The metal cabinet sits at room temperature with a
+    low emissivity, facing the radiator, and so reads warm with nothing warm
+    behind it - the same phantom the tunnel fixture builds out of galvanised
+    sheet, in the form a classroom has it.
+    """
+    L, W, H = ROOM_LENGTH_M, ROOM_HALF_WIDTH_M, ROOM_HEIGHT_M
+    desk = (142, 128, 108)
+    surfaces = [
+        Surface(Box("floor", (-W, 0, -0.10), (W, L, 0.0), (96, 98, 101)), 20.6, 0.93),
+        Surface(Box("ceiling", (-W, 0, H), (W, L, H + 0.10), (118, 120, 124)), 22.2, 0.92,
+                note="a little warmer than the floor; warm air collects"),
+        Surface(Box("left wall", (-W - 0.05, 0, 0), (-W, L, H), (134, 130, 124)), 21.0, 0.93),
+        Surface(Box("right wall", (W, 0, 0), (W + 0.05, L, H), (134, 130, 124)), 21.0, 0.93),
+        Surface(Box("near wall", (-W, -0.05, 0), (W, 0, H), (134, 130, 124)), 21.0, 0.93),
+        Surface(Box("front wall", (-W, L, 0), (W, L + 0.05, H), (120, 116, 110)), 21.0, 0.93),
+
+        Surface(Box("desk front left", (-1.75, 4.05, 0.70), (-0.45, 4.75, 0.75), desk), 21.4),
+        Surface(Box("desk front right", (0.45, 4.05, 0.70), (1.75, 4.75, 0.75), desk), 21.4),
+        Surface(Box("desk back left", (-1.75, 5.55, 0.70), (-0.45, 6.25, 0.75), desk), 21.4),
+        Surface(Box("desk back right", (0.45, 5.55, 0.70), (1.75, 6.25, 0.75), desk), 21.4),
+
+        # Warm things a room has. None of them is a fault; the point of the
+        # classroom run is that they are found, placed and shown.
+        Surface(Box("radiator", (-1.90, 7.82, 0.28), (-0.50, 7.97, 0.76), (214, 140, 96)),
+                52.0, 0.90, tracks_ambient=False, kind=TARGET, truth_id="radiator",
+                note="the hottest thing in an ordinary room, and the easiest to recognise"),
+        Surface(Box("laptop left", (-1.05, 4.20, 0.75), (-0.70, 4.45, 0.97), (208, 150, 110)),
+                43.0, 0.92, tracks_ambient=False, kind=TARGET, truth_id="laptop_left",
+                note="at 0.86 m, so the tunnel height band would set it aside; "
+                     "in a room nothing is set aside"),
+        Surface(Box("laptop right", (0.65, 4.25, 0.75), (1.00, 4.50, 0.95), (208, 150, 110)),
+                41.0, 0.92, tracks_ambient=False, kind=DECOY, truth_id="laptop_right"),
+        Surface(Box("coffee", (-1.30, 4.55, 0.75), (-1.22, 4.63, 0.85), (226, 170, 140)),
+                58.0, 0.95, tracks_ambient=False, kind=TARGET, truth_id="coffee",
+                note="small and very hot; whether it survives the minimum region "
+                     "size is the thing to watch"),
+        Surface(Box("person", (-0.10, 7.20, 0.00), (0.30, 7.44, 1.72), (222, 184, 162)),
+                33.5, 0.98, tracks_ambient=False, kind=TARGET, truth_id="person",
+                note="skin reads near 33 C and is the one shape anyone can check by eye"),
+
+        # Colder than the room, which a hot-is-interesting colour scale gets wrong.
+        Surface(Box("window", (-1.50, 7.96, 1.05), (1.50, L, 2.15), (178, 196, 214)),
+                13.0, 0.84, tracks_ambient=False,
+                note="single glazing on a cold day; the detector looks for heat above "
+                     "the local background, so a cold region is not a finding"),
+
+        # A phantom: room temperature, low emissivity, facing the radiator.
+        Surface(Box("metal cabinet", (0.60, 7.85, 0.30), (1.60, 7.98, 1.50), (196, 198, 204)),
+                21.0, 0.10, reflected_c=40.0, kind=MIRROR, truth_id="cabinet_reflection",
+                note="bare metal at room temperature, reflecting the radiator; "
+                     "reads warm with nothing warm behind it"),
+    ]
+    return tuple(surfaces)
+
+
+def classroom_scene(**overrides) -> "TunnelScene":
+    """A walk up the middle of the room, looking roughly level.
+
+    The tunnel walk is pitched 20 degrees up because the pipes are at the crown.
+    A room keeps what matters between knee and head height, so this looks almost
+    level and sweeps instead: a 32 degree lens sees a narrow cone, and standing
+    still in the middle of a room shows one slice of it. The sweep is slow
+    enough that a target is tracked through several frames rather than swept
+    past between two.
+
+    What this does not show is the ceiling. A floor-height camera looking level
+    never has it in frame, so ceiling lights and roof-mounted kit need the
+    payload tilted up from the tablet. That is a property of where the camera
+    is, not of the code.
+    """
+    options = dict(frames=36, speed_mps=0.4, start_y_m=1.0, end_y_m=5.0,
+                   camera_height_m=0.60, pitch_up_deg=4.0,
+                   yaw_sweep_deg=14.0, yaw_cycles=1.6,
+                   fiducials=(), surfaces=classroom_surfaces(),
+                   ambient=ROOM_AMBIENT, name="classroom-v1")
+    options.update(overrides)
+    return TunnelScene(**options)
+
+
 def _intrinsics(width: int, height: int, hfov_deg: float) -> Intrinsics:
     fx = (width / 2.0) / np.tan(np.radians(hfov_deg) / 2.0)
     return Intrinsics(width, height, fx, fx, (width - 1) / 2.0, (height - 1) / 2.0)
@@ -219,21 +340,22 @@ def _rays(K: Intrinsics, T_world_camera: np.ndarray) -> tuple[np.ndarray, np.nda
 
 
 def render_thermal(surfaces: tuple[Surface, ...], K: Intrinsics, T_world_camera: np.ndarray,
-                   timestamp_s: float, max_depth_m: float = 30.0
-                   ) -> tuple[np.ndarray, np.ndarray]:
+                   timestamp_s: float, max_depth_m: float = 30.0,
+                   ambient: Ambient = TUNNEL_AMBIENT) -> tuple[np.ndarray, np.ndarray]:
     """Apparent temperature in C and the surface index each pixel landed on."""
     boxes = tuple(surface.box for surface in surfaces)
     origins, directions = _rays(K, T_world_camera)
     depth, ids = cast_boxes(origins, directions, boxes, max_depth_m=max_depth_m)
     points = origins + directions * depth[:, None]
-    local_ambient = ambient_c(points[:, 1])
+    local_ambient = ambient(points[:, 1])
     # A ray that hit nothing reports ambient where the camera stands, so an
     # unclosed scene never looks like a cold hole the detector could latch onto.
-    apparent = np.where(ids >= 0, local_ambient, float(ambient_c(T_world_camera[1, 3])))
+    apparent = np.where(ids >= 0, local_ambient, float(ambient(T_world_camera[1, 3])))
     for index, surface in enumerate(surfaces):
         hit = ids == index
         if hit.any():
-            apparent[hit] = surface.apparent_c(local_ambient[hit], timestamp_s)
+            apparent[hit] = surface.apparent_c(local_ambient[hit], timestamp_s,
+                                               ambient.base_c)
     return (apparent.reshape(K.height, K.width),
             ids.reshape(K.height, K.width).astype(np.int16))
 
@@ -315,6 +437,7 @@ class TunnelScene:
     fiducial_yaw_noise_deg: float = 1.0
     radiometric: bool = True
     surfaces: tuple[Surface, ...] = field(default_factory=tunnel_surfaces)
+    ambient: Ambient = TUNNEL_AMBIENT
     name: str = "tunnel-v1"
 
     def __post_init__(self) -> None:
@@ -431,8 +554,8 @@ class TunnelScene:
             "surface_temperature_c": surface.temperature_c,
             "emissivity": surface.emissivity,
             "apparent_c": float(surface.apparent_c(
-                float(ambient_c(surface.center_m[1])), 0.0)),
-            "ambient_c": float(ambient_c(surface.center_m[1])),
+                float(self.ambient(surface.center_m[1])), 0.0, self.ambient.base_c)),
+            "ambient_c": float(self.ambient(surface.center_m[1])),
             "note": surface.note,
         } for surface in self.surfaces if surface.truth_id}
 
@@ -446,7 +569,8 @@ class TunnelScene:
         """
         true_pose = self.true_pose_at(index)
         timestamp = self.timestamp_at(index)
-        apparent, ids = render_thermal(self.surfaces, self.thermal_K, true_pose, timestamp)
+        apparent, ids = render_thermal(self.surfaces, self.thermal_K, true_pose, timestamp,
+                                       ambient=self.ambient)
         if self.render_rgbd:
             rgb, depth = render(self.boxes, self.depth_K, true_pose)
         else:
