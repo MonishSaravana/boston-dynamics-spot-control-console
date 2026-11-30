@@ -142,12 +142,30 @@ producing a list of places worth looking at. It reuses this project's projection
 recording code as a library and does not change the console. Full description and the design
 decisions behind it are in [the plan](docs/thermal-inspection-plan.md).
 
+There are two ways to drive it: a browser console, and the terminal commands below. The
+console is the one to use at the robot.
+
+```sh
+.venv/bin/python -m thermal console
+```
+
+That serves a page on this laptop and prints its address. You pick a room or a tunnel from a
+labelled toggle, press one button, and watch the run: captures taken, seconds per capture,
+percent of pixels with depth, payload and battery temperature, and the findings count as it
+grows. The knobs are there with a note on each saying when to turn it. The camera views and a
+plan view of the walk are on the page; Rerun stays available as the full view. Nothing it
+serves can command the robot, and its **End the run** button stops the capture and writes the
+report — it is not an E-stop and does not claim to be. The reasoning, including why driving is
+not in it, is in [the console note](docs/thermal-console.md).
+
 Try it without a robot. This renders a simulated room — a radiator, two laptops, a person, a
 cold window — and writes the same pictures a real run writes:
 
 ```sh
 .venv/bin/python -m thermal demo
 ```
+
+The same demo runs in the console: choose **Show me first** and press the button.
 
 It names a folder holding `thermal-frame.png` (one frame with a Celsius scale),
 `map-3d.png` (the room, the walk and the numbered places) and `overview.png`. Add
@@ -185,7 +203,15 @@ first session is [the bring-up crib sheet](docs/bringup-crib-sheet.md).
 
 It reads only: no lease, no E-stop, no
 movement commands. You drive with the tablet, which keeps the E-stop. **That window is not an
-E-stop**, unlike `Start Spot.command`, which is one because the console commands motion. The run
+E-stop**, unlike `Start Spot.command`, which is one because the console commands motion.
+
+Driving from the tablet costs nothing here: the lease governs commanding the robot, not
+reading from it, so the tablet can hold the lease and the E-stop while this captures. Boston
+Dynamics' own SDK documentation says so — "some services will only read information from the
+robot, and do not require a lease (e.g. image service or robot-state service)" — and the
+client code agrees, with no lease anywhere in the image, robot-state or Spot CAM media-log
+paths. Read from documentation and code, not measured on a robot; the thing to watch on the
+first session is whether both clients connect at once at all. The run
 stops itself if the payload or the robot gets too hot, and also if it stops being able to read
 those temperatures at all, since an unanswered reading is not a safe one. It has never been run
 on hardware.
