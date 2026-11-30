@@ -258,6 +258,24 @@ class BringUpTests(unittest.TestCase):
         folder, _ = self._run(extra=["--tunnel"])
         self.assertEqual(self._diagnostics(folder)["arguments"]["room"], False)
 
+    def test_chunks_report_what_is_found_while_the_run_is_still_going(self):
+        """Half a minute of walking with nothing on screen is half a minute of
+        not knowing whether any of this works, and the frames already know."""
+        folder, _ = self._run(extra=["--frames", "6", "--chunk", "2"], expect=0)
+        console = self._console(folder)
+        self.assertIn("checking what has been found every 2 frames", console)
+        self.assertIn("so far:", console)
+
+    def test_a_chunk_that_cannot_be_summarised_does_not_stop_the_capture(self):
+        """A preview is a convenience. Losing the run over one would be absurd."""
+        source = _source()
+        with patch("thermal.pipeline.inspect_frames",
+                   side_effect=RuntimeError("not yet")):
+            folder, _ = self._run(source=source,
+                                  extra=["--frames", "4", "--chunk", "2"])
+        self.assertIn("could not summarise yet", self._console(folder))
+        self.assertIn("4. building the map", self._console(folder))
+
     def test_the_heat_limits_can_be_moved_from_the_command_line(self):
         """The abort temperature decides whether a demo finishes.
 

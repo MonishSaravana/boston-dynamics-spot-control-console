@@ -302,21 +302,61 @@ def check_the_payload(session: BringUp, source) -> None:
 # -- the run ------------------------------------------------------------------
 
 
-def capture_run(session: BringUp, source, frames: int, period: float):
-    """Capture a short run, printing as it goes so a stall is obvious."""
+def capture_run(session: BringUp, source, frames: int, period: float, chunk: int = 0,
+                args=None):
+    """Capture a short run, printing as it goes so a stall is obvious.
+
+    With `chunk` set, the frames so far are run through the detector every few
+    captures and the count is printed. Half a minute of walking with nothing on
+    screen is half a minute of not knowing whether any of this works, and the
+    answer is already there in the frames by then. It costs a pause in capture
+    while each chunk is processed, which is why it is off unless asked for.
+    """
     from .spot_source import HeatAbort
 
     session.say("")
     session.say(f"3. capturing {frames} frames")
     session.say("   walk the robot slowly, or pan the camera if it is standing still.")
     session.say("   Ctrl-C stops early and still writes everything below.")
+    if chunk:
+        session.say(f"   checking what has been found every {chunk} frames.")
     captured: list = []
+    reported = {"places": 0}
+
+    def look_so_far():
+        """What the frames captured so far already amount to."""
+        from .detect import DetectorConfig
+        from .pipeline import inspect_frames
+        from .frames import unit_suffix
+        from .route import route_from_frames
+        config = DetectorConfig()
+        if args is not None and getattr(args, "delta", None) is not None:
+            from dataclasses import replace
+            config = replace(config, delta_celsius=args.delta, delta_relative=args.delta)
+        route = route_from_frames("so far", captured) if len(captured) > 1 else None
+        run = inspect_frames(list(captured), "so far", config, route=route)
+        found = len(run.findings)
+        fresh = found - reported["places"]
+        reported["places"] = found
+        hottest = max((f.peak_delta for f in run.findings), default=None)
+        line = (f"   so far: {run.frame_detections} sightings, {found} "
+                f"place{'' if found == 1 else 's'}")
+        if fresh > 0:
+            line += f" ({fresh} new)"
+        if hottest is not None:
+            line += f", hottest +{hottest:.0f} {unit_suffix(run.units).strip()}"
+        session.say(line)
 
     def progress(frame):
         if len(captured) % 5 == 1 or len(captured) <= 2:
             session.say(f"   {len(captured):3d}/{frames}  "
                         f"{source.active_mode}  "
                         f"{frame.truth['capture_cycle_s']:.2f} s")
+        if chunk and len(captured) % chunk == 0 and len(captured) > 1:
+            try:
+                look_so_far()
+            except Exception as exc:          # noqa: BLE001 - a preview never stops a run
+                session.say(f"   (could not summarise yet: {type(exc).__name__}: {exc})")
     try:
         captured = source.run(max_frames=frames, min_period_s=period,
                               on_frame=lambda frame: (captured.append(frame),
@@ -573,7 +613,8 @@ def run_bringup(args) -> int:
         settle_byte_order(session, source)
         check_the_payload(session, source)
 
-        frames = capture_run(session, source, args.frames, args.period)
+        frames = capture_run(session, source, args.frames, args.period,
+                             chunk=getattr(args, "chunk", 0), args=args)
         if frames:
             save_thermal_preview(session, frames)
         if len(frames) < 2:
