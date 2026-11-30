@@ -62,6 +62,43 @@ class Stage:
                 "optional": self.optional}
 
 
+class StopRequested(Exception):
+    """Raised inside the capture loop when a watcher asks the run to end early.
+
+    Caught where KeyboardInterrupt is caught, and means the same thing: stop
+    capturing, keep what is captured, write everything.
+    """
+
+
+class Watch:
+    """Somewhere for a live view to listen, with a do-nothing default.
+
+    The terminal path builds one of these and never calls anything on it. The
+    console subclasses it. The point of the default is that every call site
+    below is unconditional: a run behaves the same whether anyone is watching,
+    and a watcher that raises cannot take the run down with it.
+    """
+
+    def line(self, text: str) -> None:
+        """One line of the transcript, as it is printed."""
+
+    def stage(self, stage: "Stage") -> None:
+        """One checklist item, as it is decided."""
+
+    def phase(self, number: int, name: str) -> None:
+        """One of the numbered steps starting."""
+
+    def capture(self, taken: int, wanted: int, mode: str, cycle_s: float, frame) -> None:
+        """One frame captured. Called for every frame, so it must stay cheap."""
+
+    def findings(self, run) -> None:
+        """The chunked look at what has been found so far."""
+
+    def stopping(self) -> bool:
+        """True once something outside has asked the run to stop early."""
+        return False
+
+
 class Transcript:
     """Everything printed, kept on disk as well as on screen.
 
@@ -70,14 +107,19 @@ class Transcript:
     one file, written through, no configuration to get wrong.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, watch: "Watch | None" = None):
         self.path = path
         self.handle = path.open("w", encoding="utf-8")
+        self.watch = watch or Watch()
 
     def __call__(self, line: str = "") -> None:
         print(line, flush=True)
         self.handle.write(line + "\n")
         self.handle.flush()
+        try:
+            self.watch.line(line)
+        except Exception:                      # noqa: BLE001 - a watcher never stops a run
+            pass
 
     def close(self) -> None:
         self.handle.close()
@@ -91,6 +133,7 @@ class BringUp:
     say: Transcript
     stages: list[Stage] = field(default_factory=list)
     notes: dict = field(default_factory=dict)
+    watch: Watch = field(default_factory=Watch)
 
     def record(self, name: str, step, *, consequence: str = "",
                optional: bool = False) -> Stage:
@@ -108,6 +151,10 @@ class BringUp:
             stage = Stage(name, True, str(detail), optional=optional)
             self.say(f"  ok    {name}" + (f": {detail}" if detail else ""))
         self.stages.append(stage)
+        try:
+            self.watch.stage(stage)
+        except Exception:                      # noqa: BLE001 - a watcher never stops a run
+            pass
         return stage
 
     @property
@@ -139,6 +186,7 @@ def check_this_machine(session: BringUp) -> None:
     from .scene import TunnelScene
     from .sensor import SensorModel
 
+    session.watch.phase(1, "this laptop")
     session.say("1. this laptop")
 
     def packages():
@@ -174,6 +222,7 @@ def connect(session: BringUp, host: str, user: str, password: str, mode: str,
     from .spot_source import SpotThermalSource, ThermalCalibration, ThermalLimits
 
     session.say("")
+    session.watch.phase(2, "the robot")
     session.say(f"2. the robot at {host}")
     session.say("   reading only: no lease is taken, no E-stop is claimed, and no command,")
     session.say("   power or motion service is even imported. Drive with the tablet.")
@@ -315,6 +364,7 @@ def capture_run(session: BringUp, source, frames: int, period: float, chunk: int
     from .spot_source import HeatAbort
 
     session.say("")
+    session.watch.phase(3, "capturing")
     session.say(f"3. capturing {frames} frames")
     session.say("   walk the robot slowly, or pan the camera if it is standing still.")
     session.say("   Ctrl-C stops early and still writes everything below.")
@@ -339,6 +389,7 @@ def capture_run(session: BringUp, source, frames: int, period: float, chunk: int
         fresh = found - reported["places"]
         reported["places"] = found
         hottest = max((f.peak_delta for f in run.findings), default=None)
+        session.watch.findings(run)
         line = (f"   so far: {run.frame_detections} sightings, {found} "
                 f"place{'' if found == 1 else 's'}")
         if fresh > 0:
@@ -348,6 +399,10 @@ def capture_run(session: BringUp, source, frames: int, period: float, chunk: int
         session.say(line)
 
     def progress(frame):
+        session.watch.capture(len(captured), frames, source.active_mode,
+                              float(frame.truth["capture_cycle_s"]), frame)
+        if session.watch.stopping():
+            raise StopRequested()
         if len(captured) % 5 == 1 or len(captured) <= 2:
             session.say(f"   {len(captured):3d}/{frames}  "
                         f"{source.active_mode}  "
@@ -361,6 +416,8 @@ def capture_run(session: BringUp, source, frames: int, period: float, chunk: int
         captured = source.run(max_frames=frames, min_period_s=period,
                               on_frame=lambda frame: (captured.append(frame),
                                                       progress(frame))[0])
+    except StopRequested:
+        session.say("   ending the run as asked; writing what has been captured")
     except KeyboardInterrupt:
         session.say("   stopped on Ctrl-C")
     except HeatAbort as abort:
@@ -566,12 +623,17 @@ def closing_summary(session: BringUp, frames, run, recording) -> None:
     session.say(SEPARATOR)
 
 
-def run_bringup(args) -> int:
-    """The whole first session, in order, writing as it goes."""
+def run_bringup(args, watch: Watch | None = None) -> int:
+    """The whole first session, in order, writing as it goes.
+
+    `watch` is how the console follows along. The terminal passes nothing and
+    the default does nothing, so this path is unchanged by its presence.
+    """
+    watch = watch or Watch()
     output = Path(args.output) if args.output else (
         Path("runs") / f"bringup-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
     output.mkdir(parents=True, exist_ok=True)
-    session = BringUp(output, Transcript(output / "console.txt"))
+    session = BringUp(output, Transcript(output / "console.txt", watch), watch=watch)
     session.notes["arguments"] = {key: value for key, value in vars(args).items()
                                   if key not in ("password", "handler")}
     frames: list = []
@@ -621,6 +683,7 @@ def run_bringup(args) -> int:
             session.say("   fewer than two frames, so there is no walk to build a map from.")
         else:
             session.say("")
+            session.watch.phase(4, "building the map")
             session.say("4. building the map")
             run = build_the_map(session, frames, source, args)
             if run is not None:
