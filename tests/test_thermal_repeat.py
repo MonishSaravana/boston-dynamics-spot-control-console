@@ -142,10 +142,10 @@ class SuppressedInComparisonTests(unittest.TestCase):
         return compare_visits(
             visit("a", [record("f1", 8.0, peak=24.0),
                         record("f2", 12.0, peak=21.0, suppressed="height",
-                               suppressed_note="2.30 m up, above the band")]),
+                               suppressed_note="2.30 m off the floor, above the band")]),
             visit("b", [record("g1", 8.0, peak=25.0),
                         record("g2", 12.0, peak=21.5, suppressed="height",
-                               suppressed_note="2.30 m up, above the band")]))
+                               suppressed_note="2.30 m off the floor, above the band")]))
 
     def test_a_set_aside_place_is_still_compared(self):
         changes = self.changes()
@@ -156,7 +156,7 @@ class SuppressedInComparisonTests(unittest.TestCase):
         text = format_changes(self.changes(), CELSIUS)
         self.assertIn("1 places compared", text)
         self.assertIn("1 more were set aside", text)
-        self.assertIn("set aside: 2.30 m up, above the band", text)
+        self.assertIn("set aside: 2.30 m off the floor, above the band", text)
 
     def test_suppression_survives_a_round_trip_through_a_record(self):
         before = record("f1", 8.0, suppressed="height", suppressed_note="above the band")
@@ -201,7 +201,7 @@ class ScenarioTests(unittest.TestCase):
         decoy = next(s for s in after.surfaces if s.truth_id == "light_a")
         place = route.locate(decoy.center_m)
         held = FindingRecord("c1", decoy.center_m.copy(), 20.0, 18.0, CELSIUS, 3, 0.3,
-                             place, "height", "2.30 m up, above the band")
+                             place, "height", "2.30 m off the floor, above the band")
         scored = score_changes([Change(UNCHANGED, held, held, 0.0, 0.0, "")],
                                expected, before, after)
         self.assertEqual(scored["distractors"]["light_a"], "set aside")

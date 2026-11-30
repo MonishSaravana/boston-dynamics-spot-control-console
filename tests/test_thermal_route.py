@@ -40,7 +40,7 @@ class RouteGeometryTests(unittest.TestCase):
         self.assertEqual(address.anchor, "junction")
         self.assertAlmostEqual(address.from_anchor_m, 3.0, places=2)
         self.assertIn("3.0 m past junction", address.describe())
-        self.assertIn("left side", address.describe())
+        self.assertIn("0.9 m to the left", address.describe())
 
     def test_a_point_before_every_anchor_has_none(self):
         route = straight_route(anchors=[("door", np.array([-1.0, 8.0, 1.2]))])

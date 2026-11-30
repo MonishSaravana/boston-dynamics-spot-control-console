@@ -39,7 +39,7 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(code, 0, text)
             for name in ("findings.json", "route.json", "report.md", "overview.png"):
                 self.assertTrue((Path(folder) / name).exists(), f"{name} was not written")
-            self.assertIn("along the route", text)
+            self.assertIn("along the walk", text)
 
     def test_a_second_run_can_be_compared_with_the_first(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:

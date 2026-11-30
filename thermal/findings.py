@@ -404,5 +404,5 @@ def apply_height_band(findings: list[Finding], band: PlausibleHeightBand,
         finding.suppressed_note = (
             f"{height:.2f} m above the floor, {where} the plausible band "
             f"({band.describe()})")
-        finding.suppressed_short = f"{height:.2f} m up, {where} the band"
+        finding.suppressed_short = f"{height:.2f} m off the floor, {where} the band"
     return findings

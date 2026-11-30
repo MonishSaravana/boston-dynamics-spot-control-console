@@ -67,10 +67,20 @@ class RoutePosition:
         return "left" if self.lateral_m > 0 else "right"
 
     def describe(self) -> str:
+        """Where this is, in words someone can walk to without a diagram.
+
+        Three numbers, each measured from something a person can see: how far
+        along the walk, how far to one side of it, and how far off the floor.
+        The wording stays neutral about the space, because the same address has
+        to read sensibly in a tunnel and in a room on a first session. Earlier
+        this said "on the centreline", which means nothing in a classroom.
+        """
         where = (f"{self.from_anchor_m:.1f} m past {self.anchor}" if self.anchor
-                 else f"{self.along_m:.1f} m along the route")
-        side = "centre of the tunnel" if self.side == "centre" else f"{self.side} side"
-        return f"{where}, {side}, {self.height_m:.1f} m up"
+                 else f"{self.along_m:.1f} m along the walk")
+        offset = abs(self.lateral_m)
+        side = ("straight ahead" if self.side == "centre"
+                else f"{offset:.1f} m to the {self.side}")
+        return f"{where}, {side}, {self.height_m:.1f} m off the floor"
 
     def summary(self) -> dict:
         return {"along_m": self.along_m, "lateral_m": self.lateral_m,
