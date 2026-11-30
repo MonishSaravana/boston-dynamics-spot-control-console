@@ -221,7 +221,7 @@ def _run_inspect(args: argparse.Namespace) -> int:
     print()
     print(format_findings(score, run))
     routes = score_route(run, scene, score)
-    print("\nwhere each finding is, along the route:\n")
+    print("\nwhere each finding is, along the walk:\n")
     print(format_route(routes))
     if changes is not None:
         print(f"\nagainst {args.previous}:\n")
@@ -268,6 +268,87 @@ def _check(label: str, step) -> bool:
         return False
     print(f"  ok    {label}" + (f": {detail}" if detail else ""))
     return True
+
+
+def _run_demo(args: argparse.Namespace) -> int:
+    """What the whole thing looks like, with no robot and nothing to set up.
+
+    A first session is the wrong time to be seeing the output format for the
+    first time as well. This renders a simulated room - a radiator, two
+    laptops, a person, a cold window and a sheet of bare metal reflecting the
+    radiator - and writes the same files a real run writes, so the pictures can
+    be looked at, argued about and shown to someone before the robot is
+    anywhere near. Every file it writes says it is simulated.
+    """
+    from .bringup import SEPARATOR
+    from .findings import PlausibleHeightBand
+    from .pipeline import run_inspection
+    from .scene import classroom_scene, TunnelScene
+    from .sensor import SensorModel
+    from .viewer import save_map_view, save_overview, save_thermal_frame
+
+    room = args.place == "room"
+    # The fixture ray-casts flat boxes, so its edges are sharper than any lens
+    # produces. --realistic blurs and roughens the frame towards what an
+    # uncooled array on a walking robot actually hands over. It is the honest
+    # picture to show someone, and the numbers below say what it costs.
+    sensor = (SensorModel(blur_px=2.0, noise_c=0.35, nonuniformity_c=1.2)
+              if args.realistic else SensorModel())
+    scene = (classroom_scene(frames=args.frames, sensor=sensor) if room
+             else TunnelScene(frames=args.frames, sensor=sensor))
+    output = Path(args.output) if args.output else _default_output(f"demo-{args.place}")
+    output.mkdir(parents=True, exist_ok=True)
+
+    print(SEPARATOR)
+    print(f"Offline demo: a simulated {args.place}. No robot is involved and nothing")
+    print("here was captured anywhere. This is what the output looks like.")
+    print("Nothing is named or classified: the output is warm regions and where they")
+    print("are, never what they are.")
+    if args.realistic:
+        print("Blurred and roughened towards what a real array hands over.")
+    else:
+        print("Edges are sharper than a real lens gives. Add --realistic to see the")
+        print("difference that makes.")
+    print(SEPARATOR)
+    print(scene.describe())
+    print("rendering the walk...", flush=True)
+
+    config = DetectorConfig()
+    if args.delta is not None:
+        config = replace(config, delta_celsius=args.delta, delta_relative=args.delta)
+    run = run_inspection(scene, config, route=scene.true_route(),
+                         height_band=PlausibleHeightBand(enabled=not room))
+
+    frame, low, high, _ = save_thermal_frame(run.frames[0].thermal,
+                                             output / "thermal-frame.png")
+    print(f"\n  {frame.name}: one frame, {low:.1f} to {high:.1f} C across it")
+    print(f"  {save_map_view(run, output / 'map-3d.png').name}: the 3D map and "
+          f"where the warm places are")
+    print(f"  {save_overview(run, output / 'overview.png').name}: the walk from above, "
+          f"with the findings numbered")
+
+    suffix = "C"
+    print(f"\n{run.frame_detections} sightings across {len(run.frames)} frames became "
+          f"{len(run.findings)} places:")
+    for number, finding in enumerate(sorted(run.findings, key=lambda f: f.finding_id), 1):
+        where = run.finding_routes.get(finding.finding_id)
+        aside = "" if finding.reported else f"   [set aside: {finding.suppressed_short}]"
+        print(f"  {number}. +{finding.peak_delta:.0f} {suffix} above its surroundings, "
+              f"seen {finding.sightings}x - {where.describe() if where else 'no address'}{aside}")
+    if run.unplaced:
+        print(f"\n{len(run.unplaced)} sightings had nowhere to go: "
+              + ", ".join(f"{count} {reason}" for reason, count in run.unplaced_reasons.items()))
+
+    print(f"\neverything is in {output}")
+    print("the same files a real run writes, drawn the same way.")
+    print(SEPARATOR)
+    return 0
+
+
+def _run_bringup(args: argparse.Namespace) -> int:
+    """The first session with a robot, start to finish, in one command."""
+    from .bringup import run_bringup
+    return run_bringup(args)
 
 
 def _run_check(args: argparse.Namespace) -> int:
@@ -628,6 +709,53 @@ argv: list[str] | None = None) -> int:
     inspect.add_argument("--open", action="store_true",
                          help="launch the Rerun viewer on the recording")
     inspect.set_defaults(handler=_run_inspect)
+
+    bringup = commands.add_parser(
+        "bringup",
+        help="the whole first session in one command: check, settle the byte order, "
+             "capture, map, and write everything to one folder")
+    bringup.add_argument("--host", type=str, default=None,
+                         help="robot address; omit to check this machine only")
+    bringup.add_argument("--user", type=str, default="user")
+    bringup.add_argument("--password", type=str, default=None,
+                         help="omit to use the macOS Keychain entry the launcher saves")
+    bringup.add_argument("--frames", type=int, default=24,
+                         help="how many captures to take (default 24)")
+    bringup.add_argument("--period", type=float, default=0.0,
+                         help="wait at least this long between captures, in seconds")
+    bringup.add_argument("--mode", choices=["auto", "radiometric", "colourised"],
+                         default="auto")
+    bringup.add_argument("--delta", type=float, default=None,
+                         help="detection threshold above local background. The default is "
+                              "6 C, which suits steam pipework; indoors try 3")
+    bringup.add_argument("--room", action="store_true", default=True,
+                         help="a room rather than a tunnel: no height band, so a hot laptop "
+                              "on a desk is reported instead of set aside (the default)")
+    bringup.add_argument("--tunnel", dest="room", action="store_false",
+                         help="a tunnel: apply the plausible-height band for pipework")
+    bringup.add_argument("--no-height-band", action="store_true",
+                         help="report findings at every height, even with --tunnel")
+    bringup.add_argument("--output", type=str, default=None,
+                         help="where to write (default runs/bringup-<timestamp>)")
+    bringup.add_argument("--no-open", action="store_true",
+                         help="do not launch the Rerun viewer at the end")
+    bringup.set_defaults(handler=_run_bringup)
+
+    demo = commands.add_parser(
+        "demo", help="no robot: render a simulated room or tunnel and write the same "
+                     "pictures a real run writes")
+    demo.add_argument("--place", choices=["room", "tunnel"], default="room",
+                      help="a classroom-like room (the default) or the steam-tunnel fixture")
+    demo.add_argument("--frames", type=int, default=36,
+                      help="frames to render (default 36, about 0.6 s each)")
+    demo.add_argument("--realistic", action="store_true",
+                      help="blur and roughen the frames towards what a real uncooled "
+                           "array on a moving robot produces")
+    demo.add_argument("--delta", type=float, default=None,
+                      help="detection threshold above local background, in C")
+    demo.add_argument("--output", type=str, default=None,
+                      help="where to write (default runs/thermal-demo-<place>-<timestamp>)")
+    demo.set_defaults(handler=_run_demo)
 
     check = commands.add_parser(
         "check", help="pre-flight: verify this machine, and the robot if --host is given")
