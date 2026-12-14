@@ -6,7 +6,7 @@ Work starts from tested `main` at `f823cec`, on `codex/m4.5-real-world-perceptio
 
 The checked host is an Apple M4 with 24 GB memory, macOS 26.6.2, Python 3.14.2, PyTorch 2.14.1, TorchVision 0.29.1. MPS is available; CUDA is not. M4 explicitly selects CPU for Mask R-CNN v2 (480-pixel shortest model edge) and Keypoint R-CNN (640-pixel shortest edge), with four Torch threads. RGB-D input was 320×240. Synchronous replay runs the model stages serially. M4 realtime workers decouple inference, but synchronous Rerun, entity association, and mapping remain on the core tick.
 
-The unmodified baseline passed 63 tests without skips. Six consecutive public TUM sitting-static frames (indices 355–360) were replayed per configuration, after warming the models. Results are retained outside Git in `runs/m45-audit/baseline.json` and `baseline-tests.txt`.
+The unmodified baseline passed 63 tests without skips. Six consecutive public TUM sitting-static frames (indices 355–360) were replayed per configuration, after warming the models. Results were kept outside Git in `runs/m45-audit/baseline.json` and `baseline-tests.txt` and deleted on 2026-12-14 (see [Datasets](datasets.md#run-output)).
 
 | Baseline | Mean tick ms | Median ms | p95 ms |
 | --- | ---: | ---: | ---: |

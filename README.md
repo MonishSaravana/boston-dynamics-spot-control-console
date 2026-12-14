@@ -133,6 +133,7 @@ Returning to Observe or Dry run stops movement but keeps an existing command lea
 - [Desktop (Qt) console](docs/qt-console.md): the original manual console, with supervised gesture mode and the front panorama.
 - [Offline mapping and perception](docs/offline-tools.md): RGB-D mapping, semantic objects, persistent memory, human pointing and text object queries, all runnable without a robot.
 - [Thermal tunnel inspection](docs/thermal-inspection-plan.md): a separate application in `thermal/` for finding steam leaks and hot spots with a thermal payload. See below.
+- [Datasets and run output](docs/datasets.md): the public datasets used by the offline benchmarks, with download links, and what `runs/` holds.
 - [Unified console guide](docs/unified-console.md), the [M5 checklist](docs/milestone-5.md) and the [development history](docs/development-history.md).
 
 ### Thermal tunnel inspection
@@ -222,7 +223,7 @@ To run the tests:
 .venv/bin/python -m unittest discover
 ```
 
-The suite has 392 tests, and 3 of them skip unless optional datasets are present.
+The suite has 392 tests, and 3 of them skip unless optional datasets are present. [Datasets](docs/datasets.md) lists them, with download links and licenses.
 
 ## Future plans
 

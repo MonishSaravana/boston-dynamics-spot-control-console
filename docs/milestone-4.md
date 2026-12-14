@@ -127,7 +127,7 @@ scope pointing ipo runs/m4-public-pose/ipo/Innsbruck_Pointing_Dataset/00017 --ca
 rerun runs/m4-final-viewer/humans.rrd
 ```
 
-The TUM consecutive-frame episode was also saved separately in `runs/m4-estimated-episode` for repeatable optional tests. Download/extract public sources under ignored `runs/`, never into tracked history:
+The TUM consecutive-frame episode was also saved separately in `runs/m4-estimated-episode` for repeatable optional tests. Download/extract public sources under ignored `runs/`, never into tracked history. [Datasets](datasets.md) has the full list with licenses, including `freiburg1_xyz`:
 
 ```sh
 mkdir -p runs/m4-public-pose
@@ -220,7 +220,7 @@ SCOPE_HAND_MODEL=models/gesture_recognizer.task \
 QT_QPA_PLATFORM=offscreen python -m unittest -v
 ```
 
-The M2 dataset was restored from its official [TUM archive](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz) after an old `/tmp` path had expired. The earlier run's only error was that missing external directory; the final run uses the persistent ignored path above. Without these optional datasets, normal `python -m unittest -v` skips the three real-data checks. Test output is retained locally in `runs/m4-verification/full-tests-final.txt`.
+The M2 dataset was restored from its official [TUM archive](https://webshare.cvg.cit.tum.de/g/rgbd/dataset/freiburg1/rgbd_dataset_freiburg1_xyz.tgz) after an old `/tmp` path had expired. The earlier run's only error was that missing external directory; the final run uses the persistent ignored path above. Without these optional datasets, normal `python -m unittest -v` skips the three real-data checks. Test output was kept locally in `runs/m4-verification/full-tests-final.txt` and deleted on 2026-12-14 (see [Datasets](datasets.md#run-output)).
 
 The acceptance evidence covers M1–M3 continuity, existing command safety, visible/measured health, independent toggles/failure isolation, world-frame skeletons, persistent short tracks, accurate oracle pointing, estimated pointing on labeled real RGB-D, uncertainty/abstention, virtual multi-view contributions, camera loss, M2 scoring, independent memory, stage timing, and the combined debugger. The only future interaction work is two text records; it has no LLM/audio/action implementation.
 
